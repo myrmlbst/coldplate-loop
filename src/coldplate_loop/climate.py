@@ -103,11 +103,18 @@ def annual(T_out: np.ndarray, Q_kW: float, T_fws_C: float, cdu_pump_kW: float, p
     # cooling tower (assumed always able to reach T_fws: checked against wet bulb below)
     # tower fans slow down the same way as the dry cooler's, on the wet-bulb margin
     T_wb = wet_bulb_C(T_out, plant.rh if rh_pct is None else np.asarray(rh_pct) / 100.0)
+    dry = T_out < 0.0                                                  # dry operation: no evaporation
     wb_margin = T_fws_C - T_wb
     tower_speed = np.where(wb_margin > plant.tower_approach_K, plant.tower_approach_K / np.maximum(wb_margin, 1e-9), 1.0)
-    tower_kWh = float(np.sum(Q_kW * plant.fan_frac_tower * plant.altitude_factor * tower_speed**3 + base_kW))
+    # below 0 C the tower acts as a dry coil: dry-bulb margin, dry-cooler approach and fan power
+    db_margin = T_fws_C - T_out
+    dry_speed = np.where(db_margin > plant.approach_K, plant.approach_K / np.maximum(db_margin, 1e-9), 1.0)
+    dry_speed = np.where(db_margin <= 0.0, 0.0, dry_speed)
+    tower_fan = np.where(dry, Q_kW * plant.fan_frac_dry, Q_kW * plant.fan_frac_tower) * plant.altitude_factor
+    tower_speed = np.where(dry, dry_speed, tower_speed)
+    tower_kWh = float(np.sum(tower_fan * tower_speed**3 + base_kW))
     # below 0 C outdoors the tower is assumed to run dry (or be bypassed to a dry coil): no evaporation or blowdown
-    latent = np.where(T_out < 0.0, 0.0, plant.latent_frac)
+    latent = np.where(dry, 0.0, plant.latent_frac)
     evap_kg = float(np.sum(Q_kW * latent / H_FG_kJ_kg)) * 3600
     water_m3 = evap_kg / 1000 * (1 + 1 / (plant.cycles - 1))
     tower_dry_h = int(np.sum(T_out < 0.0))
