@@ -158,7 +158,10 @@ def closed_loop(m: LoopTransient, rom: LinearROM, cfg: MPCConfig, schedule, t_en
     t = 0.0
     sched = sorted(schedule)
     while t < t_end:
-        P_frac, T_fws = [(p, tf) for (ts, p, tf) in sched if ts <= t][-1]
+        past = [(p, tf) for (ts, p, tf) in sched if ts <= t]
+        if not past:
+            raise ValueError("schedule has no entry at or before t=0")
+        P_frac, T_fws = past[-1]
         # --- controller: plan from the current estimate; floor = speed for the Lenovo requirement at the estimated supply
         floor = 0.0
         if cfg.lenovo_floor:
@@ -167,6 +170,8 @@ def closed_loop(m: LoopTransient, rom: LinearROM, cfg: MPCConfig, schedule, t_en
         # --- plant: one second with the commanded speed
         u = Inputs(np.full(m.N, P_frac), T_fws, s_cmd=s_cmd)   # plant keeps its configured pump lag (10 s), as in training (#45)
         sol = solve_ivp(m.rhs, (t, t + 1.0), y, args=(u,), method="BDF", rtol=1e-6, atol=1e-6)
+        if not sol.success:
+            raise RuntimeError(f"plant integration failed at t={t}: {sol.message}")
         y = sol.y[:, -1]
         out = m.outputs(t + 1.0, y, u)
         # --- filter: predict with the applied speed, update with noisy sensors
